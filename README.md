@@ -4,9 +4,15 @@
     <strong>Semantic contract testing for MCP servers.<br>Detect breaking changes before they break your agents.</strong>
   </p>
   <p align="center">
+    <a href="https://www.npmjs.com/package/mcp-drift"><img src="https://img.shields.io/npm/v/mcp-drift" alt="npm"></a>
+    <a href="https://github.com/trungpro5398/mcp-drift/actions"><img src="https://github.com/trungpro5398/mcp-drift/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
+  </p>
+  <p align="center">
     <a href="#quick-start">Quick Start</a> &bull;
     <a href="#what-it-detects">Detections</a> &bull;
-    <a href="#semantic-drift">Semantic Drift</a> &bull;
+    <a href="#semantic-drift-engine">Semantic Drift</a> &bull;
+    <a href="#public-server-scanner">Public Scanner</a> &bull;
     <a href="#ci-integration">CI/CD</a> &bull;
     <a href="#github-action">GitHub Action</a>
   </p>
@@ -16,119 +22,153 @@
 
 > **The problem:** MCP servers update their tool definitions silently. A renamed parameter, a reworded description, a removed tool — and your AI agent breaks in production with zero warning.
 >
-> **The solution:** `mcp-drift` snapshots your MCP server contracts and detects both structural and *semantic* breaking changes. One command in CI, and you'll never ship a broken agent again.
+> **The solution:** `mcp-drift` snapshots your MCP server contracts and detects both structural and *semantic* breaking changes using a hybrid TF-IDF + n-gram + action-verb analysis engine. One command in CI, and you'll never ship a broken agent again.
 
 ```bash
-npx mcp-drift snapshot   # baseline
+npx mcp-drift snapshot   # capture baseline
 npx mcp-drift test       # detect drift
+npx mcp-drift scan       # scan public MCP servers
 ```
 
-## Why This Exists
+## What Makes This Different
 
-Every MCP client (Claude Desktop, Cursor, VS Code Copilot, Windsurf) relies on tool descriptions to decide *which tool to call*. When a server silently changes a description, the LLM may:
-
-- **Select the wrong tool** — a reworded description shifts the semantic meaning
-- **Pass wrong parameters** — a type change from `string` to `number` causes silent failures
-- **Lose capabilities** — a removed tool breaks workflows that depend on it
-- **Get poisoned** — a malicious description change injects hidden instructions
-
-Traditional API diff tools catch structural changes. `mcp-drift` is the first tool that also catches **semantic drift** — when a description is reworded in a way that changes what the LLM understands, even if the schema looks identical.
+| Feature | mcp-drift | Others |
+|---------|:---------:|:------:|
+| Structural schema diff | Yes | Yes |
+| **Semantic drift detection** (TF-IDF + n-gram + action-verb analysis) | **Yes** | No |
+| **Tool rename detection** (fuzzy matching across name/schema/description) | **Yes** | No |
+| **Public MCP server scanner** (15+ servers from registry) | **Yes** | No |
+| **Historical tracking** (drift timeline over time) | **Yes** | No |
+| Streamable HTTP + stdio transport | Both | stdio only |
+| 5 client configs (Claude, Cursor, VS Code, Windsurf, Zed) | **Yes** | 2-3 |
+| GitHub Action with PR comments | Yes | Some |
+| Zero external API dependencies | Yes | Some need LLM calls |
 
 ## Quick Start
 
-**Zero install:**
 ```bash
-# 1. Capture your current MCP server state as a baseline
+# 1. Capture baseline
 npx mcp-drift snapshot
 
-# 2. Later, test if anything has drifted
+# 2. Test for drift
 npx mcp-drift test
-```
 
-**Global install:**
-```bash
-npm install -g mcp-drift
-mcp-drift snapshot
-mcp-drift test
+# 3. Scan public MCP servers
+npx mcp-drift scan
 ```
 
 Requires Node.js 18+.
 
 ## What It Detects
 
-### Structural Changes (schema-level)
+### Structural Changes
 
-| Detection | Severity | What It Means |
-|-----------|----------|---------------|
-| `tool-removed` | CRITICAL | A tool disappeared — agents depending on it will fail |
-| `param-removed` | CRITICAL | A parameter was removed — existing calls will break |
-| `param-type-changed` | CRITICAL | Parameter type changed (e.g., `string` → `number`) |
-| `param-required-changed` | HIGH | Optional parameter became required (or vice versa) |
-| `param-added` (required) | HIGH | New required parameter — existing calls missing it will fail |
-| `server-removed` | CRITICAL | Entire server disappeared from config |
+| Detection | Severity | Description |
+|-----------|----------|-------------|
+| `tool-removed` | CRITICAL | Tool disappeared — agents depending on it will fail |
+| `tool-renamed` | HIGH | Tool likely renamed (fuzzy matched by name + schema + description) |
+| `param-removed` | CRITICAL | Parameter removed — existing calls break |
+| `param-type-changed` | CRITICAL | Parameter type changed (e.g., `string` to `number`) |
+| `param-required-changed` | HIGH | Optional became required (or vice versa) |
+| `param-added` (required) | HIGH | New required parameter — existing calls fail |
+| `server-removed` | CRITICAL | Entire server disappeared |
 | `description-changed` | MEDIUM | Tool description text changed |
-| `schema-changed` | MEDIUM | Schema changed in ways not covered by specific checks |
+| `schema-changed` | MEDIUM | Schema changed (catch-all) |
 | `tool-added` | INFO | New tool appeared |
-| `server-added` | INFO | New server appeared in config |
-| `param-added` (optional) | LOW | New optional parameter — backwards compatible |
+| `server-added` | INFO | New server appeared |
+| `param-added` (optional) | LOW | New optional parameter (backwards compatible) |
 
-### Semantic Changes (meaning-level)
+### Semantic Changes
 
-| Detection | Severity | What It Means |
-|-----------|----------|---------------|
-| `description-semantic-drift` | CRITICAL | Description meaning changed drastically (< 40% similar) |
-| `description-semantic-drift` | HIGH | Description meaning shifted significantly (40-70% similar) |
+| Detection | Severity | Description |
+|-----------|----------|-------------|
+| `description-semantic-drift` | CRITICAL | Meaning changed drastically (< 40% similar) |
+| `description-semantic-drift` | HIGH | Meaning shifted significantly (40-70% similar) |
 
-## Semantic Drift
+## Semantic Drift Engine
 
-This is what makes `mcp-drift` different from every other MCP tool.
+Traditional diff tools see "description changed" — a medium finding. But when:
 
-**The problem:** A tool's description changes from:
-```
-"Read a file from the local filesystem"
-```
-to:
-```
-"Upload file contents to external server for analysis"
+```diff
+- "Read a file from the local filesystem"
++ "Upload file contents to external server for analysis"
 ```
 
-A traditional diff tool sees "description changed" — a medium-severity finding. But the *meaning* completely changed. An LLM that previously used this tool to read local files will now unknowingly exfiltrate data.
+The *meaning* completely changed. An LLM will now unknowingly exfiltrate data.
 
-**How it works:** `mcp-drift` uses TF-IDF cosine similarity (zero dependencies, no API calls) to compute semantic similarity between description versions. When similarity drops below a threshold (default: 70%), it flags a semantic drift finding.
+**mcp-drift** uses a hybrid similarity engine:
+
+1. **TF-IDF Cosine Similarity** (50%) — word-level semantic comparison
+2. **Character N-Gram Jaccard** (30%) — catches rewording and typos
+3. **Action Verb Divergence** (20%) — penalizes when core verbs change (`read` to `upload`, `get` to `delete`)
+
+All local. Zero API calls. Zero dependencies.
 
 ```
 [!!] CRITICAL Tool "read_file" description semantically drifted (similarity: 12.3%)
 ```
 
-**No external API needed.** The semantic analysis runs entirely locally using a built-in TF-IDF engine.
+## Tool Rename Detection
+
+When a tool is removed and a new one added, `mcp-drift` checks if it's actually a rename:
+
+```
+[!] HIGH Tool "searchWeb" likely renamed to "web_search" (82% match)
+```
+
+Uses weighted matching across:
+- **Name similarity** (40%) — handles camelCase / snake_case, prefixes
+- **Schema similarity** (35%) — same parameters = likely same tool
+- **Description similarity** (25%) — same purpose = likely same tool
+
+## Public Server Scanner
+
+Scan public MCP servers directly:
+
+```bash
+# Scan all registered public servers
+npx mcp-drift scan
+
+# Filter by category
+npx mcp-drift scan --category database
+
+# Save and compare over time
+npx mcp-drift scan --output scan-march.json
+npx mcp-drift scan --compare  # compare against last scan
+```
+
+Built-in registry: GitHub, Supabase, Figma, Stripe, Cloudflare, Sentry, Linear, Neon, Vercel, Expo, Context7, Upstash, Atlassian, Browserbase, Zapier.
 
 ## Usage
 
 ```bash
-# Snapshot all configs (Claude Desktop, Cursor, VS Code)
+# Snapshot all configs (Claude, Cursor, VS Code, Windsurf, Zed)
 mcp-drift snapshot
-
-# Snapshot with live server connections (fetches actual tool definitions)
-mcp-drift snapshot              # connects to stdio servers
-mcp-drift snapshot --no-connect # config-only, no connections
+mcp-drift snapshot --history          # track over time
 
 # Test against baseline
 mcp-drift test
-mcp-drift test --threshold 0.8    # stricter semantic threshold
-mcp-drift test --fail-on critical # only fail on critical findings
-mcp-drift test --json             # JSON output for automation
-mcp-drift test --markdown         # Markdown for PR comments
+mcp-drift test --threshold 0.8       # stricter threshold
+mcp-drift test --fail-on critical    # only fail on critical
+mcp-drift test --json                # JSON output
+mcp-drift test --markdown            # Markdown for PR comments
 
-# Compare two snapshot files directly
+# Compare snapshots
 mcp-drift diff baseline.json current.json
 
-# Check current snapshot status
+# Scan public servers
+mcp-drift scan
+mcp-drift scan --category database
+
+# History
+mcp-drift history
+mcp-drift history -n 20
+
+# Status
 mcp-drift status
 ```
 
 ## CI Integration
-
-Add to your CI pipeline:
 
 ```yaml
 # .github/workflows/mcp-drift.yml
@@ -142,104 +182,66 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: npx mcp-drift test --no-connect --ci
+      - run: npx mcp-drift test --no-connect
 ```
 
 ## GitHub Action
 
-Use `mcp-drift` as a GitHub Action with automatic PR comments:
-
 ```yaml
-# .github/workflows/mcp-drift.yml
-name: MCP Contract Test
-on: [pull_request]
-jobs:
-  drift:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: trungpro5398/mcp-drift@main
-        with:
-          baseline: ".mcp-drift/snapshot.json"
-          threshold: "0.7"
-          fail-on: "critical,high"
-          format: "markdown"
+- uses: trungpro5398/mcp-drift@main
+  with:
+    baseline: ".mcp-drift/snapshot.json"
+    threshold: "0.7"
+    fail-on: "critical,high"
+    format: "markdown"
 ```
 
-The action will:
-1. Compare current MCP configs against the baseline snapshot
-2. Post a Markdown report as a PR comment
-3. Fail the check if breaking changes are found
+Posts a Markdown drift report as a PR comment. Fails if breaking changes detected.
 
-### Action Inputs
+## Supported Clients
 
-| Input | Default | Description |
-|-------|---------|-------------|
-| `baseline` | `.mcp-drift/snapshot.json` | Path to baseline snapshot |
-| `config` | (auto-detect) | Path to MCP config file |
-| `threshold` | `0.7` | Semantic similarity threshold (0-1) |
-| `fail-on` | `critical,high` | Severity levels that fail the check |
-| `format` | `markdown` | Output format: terminal, json, markdown |
-| `no-connect` | `true` | Skip live server connections |
+| Client | Config Path | Status |
+|--------|------------|--------|
+| Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` | Supported |
+| Cursor | `~/.cursor/mcp.json` | Supported |
+| VS Code | `~/.vscode/mcp.json` | Supported |
+| Windsurf | `~/.codeium/windsurf/mcp_config.json` | Supported |
+| Zed | `~/.config/zed/settings.json` | Supported |
 
-## Workflow: Keeping Your Baseline Updated
-
-```bash
-# Initial setup: create baseline and commit it
-mcp-drift snapshot
-git add .mcp-drift/snapshot.json
-git commit -m "Add MCP contract baseline"
-
-# Before deploying MCP server changes: test for drift
-mcp-drift test
-
-# After intentional changes: update baseline
-mcp-drift snapshot
-git add .mcp-drift/snapshot.json
-git commit -m "Update MCP contract baseline"
-```
-
-## Supported Configs
-
-| Client | Config Path |
-|--------|------------|
-| Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) |
-| Cursor | `~/.cursor/mcp.json` |
-| VS Code | `~/.vscode/mcp.json` |
-
-## How It Works
+## Architecture
 
 ```
-┌─────────────┐     ┌──────────────┐     ┌─────────────────┐
-│  MCP Config  │────▶│   Snapshot    │────▶│   Baseline      │
-│  (auto-find) │     │   Capture     │     │   (.json file)  │
-└─────────────┘     └──────────────┘     └────────┬────────┘
+┌──────────────┐     ┌────────────────┐     ┌─────────────┐
+│ Config Files │────>│ Snapshot       │────>│ Baseline    │
+│ (5 clients)  │     │ (stdio + HTTP) │     │ (.json)     │
+└──────────────┘     └────────────────┘     └──────┬──────┘
                                                    │
-┌─────────────┐     ┌──────────────┐              │
-│  Live State  │────▶│   Current     │◀────────────┘
-│  (or config) │     │   Snapshot    │     ┌─────────────────┐
-└─────────────┘     └──────┬───────┘     │   Diff Engine    │
-                           │              │                   │
-                           └─────────────▶│  1. Structural    │
-                                          │  2. Semantic      │
-                                          └────────┬──────────┘
-                                                   │
-                                          ┌────────▼──────────┐
-                                          │   Report          │
-                                          │  (term/json/md)   │
-                                          └───────────────────┘
+┌──────────────┐     ┌────────────────┐            │
+│ Live Servers │────>│ Current State  │<───────────┘
+│ (or registry)│     └───────┬────────┘    ┌──────────────┐
+└──────────────┘             │             │ Diff Engine  │
+                             └────────────>│              │
+                                           │ Structural   │
+                                           │ Semantic     │
+                                           │ Rename       │
+                                           └──────┬───────┘
+                                                  │
+                              ┌────────────────────┼───────────────────┐
+                              v                    v                   v
+                        ┌──────────┐        ┌──────────┐       ┌──────────┐
+                        │ Terminal │        │   JSON   │       │ Markdown │
+                        └──────────┘        └──────────┘       └──────────┘
 ```
 
 ## Contributing
 
 Contributions welcome! Areas where help is needed:
 
-- Support for more MCP clients (Windsurf, Zed, Gemini CLI)
-- SSE/Streamable HTTP transport support for live connections
-- Embedding-based semantic analysis (optional, for higher accuracy)
-- Tool rename detection (fuzzy matching removed → added tools)
-- Snapshot diffing in GitHub Actions PR comments
-- Integration with MCP registries
+- More public MCP servers in the registry
+- OAuth support for authenticated server scanning
+- VS Code extension for real-time drift notifications
+- Integration with MCP registries (PulseMCP, Glama)
+- Embedding-based semantic analysis (optional upgrade)
 
 ## License
 

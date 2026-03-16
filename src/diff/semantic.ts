@@ -1,9 +1,9 @@
 import type { DiffFinding } from "../utils/types.js";
 
-// ── TF-IDF Cosine Similarity Engine ─────────────────────────
-// Zero dependencies. Detects when a description is reworded in
-// a way that changes its meaning — even if the structural diff
-// shows only a "description-changed" finding.
+// ── Hybrid Semantic Similarity Engine ───────────────────────
+// Combines TF-IDF cosine similarity with character n-gram
+// Jaccard similarity for robust semantic drift detection.
+// Zero dependencies. No external API calls.
 
 const STOP_WORDS = new Set([
   "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
@@ -16,6 +16,16 @@ const STOP_WORDS = new Set([
   "very", "just", "about", "up", "down", "that", "this", "these",
   "those", "it", "its", "he", "she", "they", "them", "his", "her",
   "their", "we", "you", "i", "me", "my", "your", "our",
+]);
+
+// ── Action Verbs ────────────────────────────────────────────
+// Words that drastically change meaning when swapped
+const ACTION_VERBS = new Set([
+  "read", "write", "delete", "create", "update", "execute", "run",
+  "send", "upload", "download", "fetch", "get", "post", "put",
+  "remove", "destroy", "kill", "stop", "start", "install", "deploy",
+  "encrypt", "decrypt", "grant", "revoke", "allow", "deny", "block",
+  "exfiltrate", "inject", "override", "bypass", "escalate", "impersonate",
 ]);
 
 interface TokenVector {
@@ -85,6 +95,48 @@ function cosineSimilarity(a: number[], b: number[]): number {
   return denom === 0 ? 0 : dot / denom;
 }
 
+// ── Character N-Gram Jaccard ────────────────────────────────
+
+function charNgrams(text: string, n = 3): Set<string> {
+  const lower = text.toLowerCase();
+  const grams = new Set<string>();
+  for (let i = 0; i <= lower.length - n; i++) {
+    grams.add(lower.slice(i, i + n));
+  }
+  return grams;
+}
+
+function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 && b.size === 0) return 1.0;
+  const intersection = new Set([...a].filter((x) => b.has(x)));
+  const union = new Set([...a, ...b]);
+  return intersection.size / union.size;
+}
+
+// ── Action Verb Divergence ──────────────────────────────────
+// Penalizes when core action verbs change (e.g., "read" → "upload")
+
+function actionVerbPenalty(textA: string, textB: string): number {
+  const verbsA = tokenize(textA).filter((t) => ACTION_VERBS.has(t));
+  const verbsB = tokenize(textB).filter((t) => ACTION_VERBS.has(t));
+
+  if (verbsA.length === 0 && verbsB.length === 0) return 0;
+
+  const setA = new Set(verbsA);
+  const setB = new Set(verbsB);
+
+  // Verbs present in A but not B (or vice versa) are concerning
+  const onlyA = [...setA].filter((v) => !setB.has(v));
+  const onlyB = [...setB].filter((v) => !setA.has(v));
+
+  if (onlyA.length === 0 && onlyB.length === 0) return 0;
+
+  // Penalty: 0.15 per changed verb, max 0.4
+  return Math.min(0.4, (onlyA.length + onlyB.length) * 0.15);
+}
+
+// ── Hybrid Similarity ───────────────────────────────────────
+
 export function computeSimilarity(textA: string, textB: string): number {
   if (textA === textB) return 1.0;
   if (!textA || !textB) return 0.0;
@@ -95,16 +147,25 @@ export function computeSimilarity(textA: string, textB: string): number {
   if (tokensA.length === 0 && tokensB.length === 0) return 1.0;
   if (tokensA.length === 0 || tokensB.length === 0) return 0.0;
 
+  // 1. TF-IDF Cosine Similarity (word-level)
   const tvA: TokenVector = { tokens: tokensA, tf: computeTF(tokensA) };
   const tvB: TokenVector = { tokens: tokensB, tf: computeTF(tokensB) };
-
   const idf = buildIDF([tvA, tvB]);
   const vocab = [...idf.keys()];
-
   const vecA = tfidfVector(tvA, idf, vocab);
   const vecB = tfidfVector(tvB, idf, vocab);
+  const tfidfScore = cosineSimilarity(vecA, vecB);
 
-  return cosineSimilarity(vecA, vecB);
+  // 2. Character N-Gram Jaccard (character-level, catches typos/rewording)
+  const ngramScore = jaccardSimilarity(charNgrams(textA), charNgrams(textB));
+
+  // 3. Action Verb Penalty
+  const verbPenalty = actionVerbPenalty(textA, textB);
+
+  // Weighted combination: TF-IDF 50%, n-gram 30%, verb penalty 20%
+  const raw = tfidfScore * 0.5 + ngramScore * 0.3 + (1 - verbPenalty) * 0.2;
+
+  return Math.max(0, Math.min(1, raw));
 }
 
 // ── Semantic Drift Detection ────────────────────────────────

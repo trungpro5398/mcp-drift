@@ -1,5 +1,6 @@
 import type { ServerConfig, ServerSnapshot, ToolDefinition } from "../utils/types.js";
 import { fetchTools } from "../utils/mcp-client.js";
+import { fetchToolsHTTP } from "../utils/http-client.js";
 import { hashTools } from "../utils/hash.js";
 
 export interface CaptureResult {
@@ -18,7 +19,7 @@ export async function captureServer(
     transport: config.transport ?? (config.command ? "stdio" : "streamable-http"),
   };
 
-  if (options.noConnect || serverConfig.transport !== "stdio") {
+  if (options.noConnect) {
     return {
       snapshot: {
         name,
@@ -26,13 +27,24 @@ export async function captureServer(
         tools: [],
         hash: hashTools([]),
       },
-      error: options.noConnect
-        ? "Skipped (--no-connect)"
-        : `Transport "${serverConfig.transport}" — live connection not supported yet`,
+      error: "Skipped (--no-connect)",
     };
   }
 
-  const { tools, error } = await fetchTools(serverConfig, options.timeout);
+  let tools: ToolDefinition[] = [];
+  let error: string | undefined;
+
+  if (serverConfig.transport === "stdio") {
+    const result = await fetchTools(serverConfig, options.timeout);
+    tools = result.tools;
+    error = result.error;
+  } else if (serverConfig.transport === "streamable-http" || serverConfig.transport === "sse") {
+    const result = await fetchToolsHTTP(serverConfig, options.timeout);
+    tools = result.tools;
+    error = result.error;
+  } else {
+    error = `Unknown transport: ${serverConfig.transport}`;
+  }
 
   return {
     snapshot: {

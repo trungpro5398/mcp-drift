@@ -3,6 +3,7 @@ import type {
   ServerSnapshot,
   DiffFinding,
 } from "../utils/types.js";
+import { detectRenames } from "./rename.js";
 
 export function diffTools(
   server: string,
@@ -13,30 +14,34 @@ export function diffTools(
   const baseMap = new Map(baseline.map((t) => [t.name, t]));
   const currMap = new Map(current.map((t) => [t.name, t]));
 
-  // Removed tools
-  for (const [name] of baseMap) {
-    if (!currMap.has(name)) {
-      findings.push({
-        server,
-        tool: name,
-        type: "tool-removed",
-        severity: "critical",
-        message: `Tool "${name}" was removed`,
-      });
-    }
+  // Collect removed and added for rename detection
+  const removed = baseline.filter((t) => !currMap.has(t.name));
+  const added = current.filter((t) => !baseMap.has(t.name));
+
+  // Detect renames first
+  const { renames, unmatchedRemoved, unmatchedAdded } = detectRenames(server, removed, added);
+  findings.push(...renames);
+
+  // Remaining removed tools (not renames)
+  for (const tool of unmatchedRemoved) {
+    findings.push({
+      server,
+      tool: tool.name,
+      type: "tool-removed",
+      severity: "critical",
+      message: `Tool "${tool.name}" was removed`,
+    });
   }
 
-  // Added tools
-  for (const [name] of currMap) {
-    if (!baseMap.has(name)) {
-      findings.push({
-        server,
-        tool: name,
-        type: "tool-added",
-        severity: "info",
-        message: `New tool "${name}" added`,
-      });
-    }
+  // Remaining added tools (not renames)
+  for (const tool of unmatchedAdded) {
+    findings.push({
+      server,
+      tool: tool.name,
+      type: "tool-added",
+      severity: "info",
+      message: `New tool "${tool.name}" added`,
+    });
   }
 
   // Changed tools

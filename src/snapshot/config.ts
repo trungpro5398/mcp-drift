@@ -6,7 +6,7 @@ import type { McpConfigFile, ServerConfig } from "../utils/types.js";
 export async function discoverConfigs(): Promise<McpConfigFile[]> {
   const configs: McpConfigFile[] = [];
 
-  const loaders = [loadClaudeDesktop, loadCursor, loadVSCode];
+  const loaders = [loadClaudeDesktop, loadCursor, loadVSCode, loadWindsurf, loadZed];
   const results = await Promise.allSettled(loaders.map((fn) => fn()));
 
   for (const result of results) {
@@ -40,6 +40,19 @@ async function loadCursor(): Promise<McpConfigFile | null> {
 async function loadVSCode(): Promise<McpConfigFile | null> {
   const configPath = join(homedir(), ".vscode", "mcp.json");
   return loadConfigFile(configPath, "vscode");
+}
+
+async function loadWindsurf(): Promise<McpConfigFile | null> {
+  const configPath = join(homedir(), ".codeium", "windsurf", "mcp_config.json");
+  return loadConfigFile(configPath, "windsurf");
+}
+
+async function loadZed(): Promise<McpConfigFile | null> {
+  const os = platform();
+  const configPath = os === "darwin"
+    ? join(homedir(), ".config", "zed", "settings.json")
+    : join(homedir(), ".config", "zed", "settings.json");
+  return loadConfigFile(configPath, "zed");
 }
 
 async function loadConfigFile(
