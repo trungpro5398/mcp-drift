@@ -1,0 +1,113 @@
+name: "MCP Drift — Contract Testing"
+description: "Detect breaking changes in MCP server tool definitions before they reach production"
+author: "trungpro5398"
+
+branding:
+  icon: "shield"
+  color: "red"
+
+inputs:
+  baseline:
+    description: "Path to baseline snapshot file"
+    required: false
+    default: ".mcp-drift/snapshot.json"
+  config:
+    description: "Path to MCP config file"
+    required: false
+  threshold:
+    description: "Semantic similarity threshold (0-1)"
+    required: false
+    default: "0.7"
+  fail-on:
+    description: "Severity levels that cause failure (comma-separated)"
+    required: false
+    default: "critical,high"
+  format:
+    description: "Output format (terminal, json, markdown)"
+    required: false
+    default: "markdown"
+  no-connect:
+    description: "Skip live server connections"
+    required: false
+    default: "true"
+
+outputs:
+  breaking:
+    description: "Whether breaking changes were detected"
+  report:
+    description: "Full diff report in requested format"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+
+    - name: Run MCP Drift
+      shell: bash
+      id: drift
+      run: |
+        FORMAT_FLAG=""
+        if [ "${{ inputs.format }}" = "json" ]; then
+          FORMAT_FLAG="--json"
+        elif [ "${{ inputs.format }}" = "markdown" ]; then
+          FORMAT_FLAG="--markdown"
+        fi
+
+        CONNECT_FLAG=""
+        if [ "${{ inputs.no-connect }}" = "true" ]; then
+          CONNECT_FLAG="--no-connect"
+        fi
+
+        CONFIG_FLAG=""
+        if [ -n "${{ inputs.config }}" ]; then
+          CONFIG_FLAG="--config ${{ inputs.config }}"
+        fi
+
+        REPORT=$(npx mcp-drift@latest test \
+          --baseline "${{ inputs.baseline }}" \
+          --threshold "${{ inputs.threshold }}" \
+          --fail-on "${{ inputs.fail-on }}" \
+          $FORMAT_FLAG \
+          $CONNECT_FLAG \
+          $CONFIG_FLAG 2>&1) || true
+
+        echo "report<<EOF" >> $GITHUB_OUTPUT
+        echo "$REPORT" >> $GITHUB_OUTPUT
+        echo "EOF" >> $GITHUB_OUTPUT
+
+        # Check exit code
+        npx mcp-drift@latest test \
+          --baseline "${{ inputs.baseline }}" \
+          --threshold "${{ inputs.threshold }}" \
+          --fail-on "${{ inputs.fail-on }}" \
+          --json \
+          $CONNECT_FLAG \
+          $CONFIG_FLAG > /tmp/drift-result.json 2>&1
+
+        BREAKING=$(node -e "const r=JSON.parse(require('fs').readFileSync('/tmp/drift-result.json','utf8'));console.log(r.summary.breaking)")
+        echo "breaking=$BREAKING" >> $GITHUB_OUTPUT
+
+    - name: Comment on PR
+      if: github.event_name == 'pull_request' && inputs.format == 'markdown'
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const report = `${{ steps.drift.outputs.report }}`;
+          if (report.trim()) {
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: report
+            });
+          }
+
+    - name: Fail on breaking changes
+      if: steps.drift.outputs.breaking == 'true'
+      shell: bash
+      run: |
+        echo "::error::MCP Drift detected breaking changes"
+        exit 1

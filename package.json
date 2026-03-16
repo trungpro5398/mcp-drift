@@ -1,0 +1,55 @@
+{
+  "name": "mcp-drift",
+  "version": "1.0.0",
+  "description": "Semantic contract testing for MCP servers. Detect breaking changes before they break your agents.",
+  "main": "dist/index.js",
+  "bin": {
+    "mcp-drift": "dist/index.js"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "start": "node dist/index.js",
+    "test": "node --test dist/**/*.test.js",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "contract-testing",
+    "breaking-changes",
+    "semantic-diff",
+    "ci-cd",
+    "github-actions",
+    "ai",
+    "llm",
+    "claude",
+    "cursor",
+    "drift-detection",
+    "schema-validation"
+  ],
+  "author": "trungpro5398",
+  "license": "MIT",
+  "dependencies": {
+    "chalk": "^5.4.1",
+    "commander": "^13.1.0",
+    "ora": "^8.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/trungpro5398/mcp-drift"
+  }
+}
